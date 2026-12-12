@@ -1,0 +1,22 @@
+# Python & Flask Backend
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+backend/.env
+backend/instance/
+*.db
+*.sqlite3
+
+# Frontend ReactJS & Vite
+frontend/node_modules/
+frontend/dist/
+frontend/.env.local
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

@@ -1,0 +1,167 @@
+{
+  "model_name": "Hybrid Naive Bayes Classifier (GaussianNB + CategoricalNB Laplace Smoothing)",
+  "trained_at": "2026-12-07T04:27:53.863945+00:00",
+  "dataset_source": "Konsultasi Karir.xlsx",
+  "kdd_summary": {
+    "raw_rows": 2975,
+    "raw_columns": 40,
+    "selected_features_count": 13,
+    "numeric_features": [
+      "ipk",
+      "skor_m1",
+      "skor_m2",
+      "skor_m3",
+      "skor_m4",
+      "skor_m5",
+      "skor_m6",
+      "skor_m7",
+      "skor_m8",
+      "skor_m9"
+    ],
+    "categorical_features": [
+      "work_values",
+      "work_style",
+      "cognitive_style"
+    ],
+    "duplicates_removed": 4,
+    "clean_rows": 2971,
+    "train_rows": 2376,
+    "test_rows": 595
+  },
+  "best_hyperparameters": {
+    "alpha": 2.0,
+    "var_smoothing": 0.05
+  },
+  "cv_5fold_f1_weighted": 0.946,
+  "evaluation": {
+    "accuracy": 0.9529,
+    "precision_weighted": 0.9596,
+    "recall_weighted": 0.9529,
+    "f1_weighted": 0.9539,
+    "precision_macro": 0.926,
+    "recall_macro": 0.8558,
+    "f1_macro": 0.8663,
+    "labels": [
+      "Sangat Siap",
+      "Siap Masuk Industri",
+      "Hampir Siap",
+      "Perlu Persiapan"
+    ],
+    "confusion_matrix": [
+      [
+        58,
+        0,
+        0,
+        0
+      ],
+      [
+        16,
+        384,
+        9,
+        0
+      ],
+      [
+        0,
+        2,
+        124,
+        0
+      ],
+      [
+        0,
+        0,
+        1,
+        1
+      ]
+    ],
+    "per_class": [
+      {
+        "kelas": "Sangat Siap",
+        "precision": 0.7838,
+        "recall": 1.0,
+        "f1_score": 0.8788,
+        "support_uji": 58,
+        "total_dataset": 288
+      },
+      {
+        "kelas": "Siap Masuk Industri",
+        "precision": 0.9948,
+        "recall": 0.9389,
+        "f1_score": 0.966,
+        "support_uji": 409,
+        "total_dataset": 2045
+      },
+      {
+        "kelas": "Hampir Siap",
+        "precision": 0.9254,
+        "recall": 0.9841,
+        "f1_score": 0.9538,
+        "support_uji": 126,
+        "total_dataset": 630
+      },
+      {
+        "kelas": "Perlu Persiapan",
+        "precision": 1.0,
+        "recall": 0.5,
+        "f1_score": 0.6667,
+        "support_uji": 2,
+        "total_dataset": 8
+      }
+    ]
+  },
+  "class_priors": {
+    "Sangat Siap": 0.0969,
+    "Siap Masuk Industri": 0.6883,
+    "Hampir Siap": 0.212,
+    "Perlu Persiapan": 0.0027
+  },
+  "feature_means_by_class": {
+    "Sangat Siap": {
+      "IPK": 3.62,
+      "Skor M1 (Background)": 7.28,
+      "Skor M2 (Skills)": 11.45,
+      "Skor M3 (Industry)": 8.57,
+      "Skor M4 (Interest)": 13.56,
+      "Skor M5 (Compass)": 9.38,
+      "Skor M6 (Company)": 9.9,
+      "Skor M7 (Branding)": 8.39,
+      "Skor M8 (Ambisi)": 8.15,
+      "Skor M9 (Resiliensi)": 8.53
+    },
+    "Siap Masuk Industri": {
+      "IPK": 3.59,
+      "Skor M1 (Background)": 5.58,
+      "Skor M2 (Skills)": 8.93,
+      "Skor M3 (Industry)": 7.15,
+      "Skor M4 (Interest)": 11.05,
+      "Skor M5 (Compass)": 8.57,
+      "Skor M6 (Company)": 9.66,
+      "Skor M7 (Branding)": 5.46,
+      "Skor M8 (Ambisi)": 6.34,
+      "Skor M9 (Resiliensi)": 6.92
+    },
+    "Hampir Siap": {
+      "IPK": 3.41,
+      "Skor M1 (Background)": 4.25,
+      "Skor M2 (Skills)": 6.53,
+      "Skor M3 (Industry)": 5.16,
+      "Skor M4 (Interest)": 8.88,
+      "Skor M5 (Compass)": 7.9,
+      "Skor M6 (Company)": 9.33,
+      "Skor M7 (Branding)": 2.94,
+      "Skor M8 (Ambisi)": 4.94,
+      "Skor M9 (Resiliensi)": 5.41
+    },
+    "Perlu Persiapan": {
+      "IPK": 2.75,
+      "Skor M1 (Background)": 2.62,
+      "Skor M2 (Skills)": 3.12,
+      "Skor M3 (Industry)": 2.12,
+      "Skor M4 (Interest)": 5.25,
+      "Skor M5 (Compass)": 6.75,
+      "Skor M6 (Company)": 9.0,
+      "Skor M7 (Branding)": 1.0,
+      "Skor M8 (Ambisi)": 2.75,
+      "Skor M9 (Resiliensi)": 2.12
+    }
+  }
+}

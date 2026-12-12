@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: vinix7-career-readiness-api
+    runtime: python
+    plan: free
+    buildCommand: pip install -r backend/requirements.txt && python -m backend.ml.train_kdd_pipeline
+    startCommand: gunicorn backend.app:app --bind 0.0.0.0:$PORT --workers 2 --timeout 120
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.7
+      - key: DATABASE_URL
+        sync: false
+      - key: DB_USE_SSL
+        value: "true"
+      - key: SECRET_KEY
+        generateValue: true
+      - key: JWT_SECRET_KEY
+        generateValue: true
+      - key: DEFAULT_ADMIN_NAME
+        value: Administrator Karir VINIX7
+      - key: DEFAULT_ADMIN_EMAIL
+        value: admin@vinix7.id
+      - key: DEFAULT_ADMIN_PASSWORD
+        value: AdminVinix7!
+      - key: CORS_ORIGINS
+        value: "*"

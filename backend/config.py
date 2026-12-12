@@ -8,6 +8,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 from typing import Any, Dict
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 import certifi
 from dotenv import load_dotenv
 
@@ -31,15 +32,32 @@ def _build_database_uri_and_options() -> tuple[str, Dict[str, Any]]:
         sqlite_path = (INSTANCE_DIR / "vinix7_karir.db").as_posix()
         return f"sqlite:///{sqlite_path}", engine_options
 
-    # Normalisasi skema driver MySQL ke PyMySQL murni Python
-    if raw_url.startswith("mysql://"):
-        raw_url = raw_url.replace("mysql://", "mysql+pymysql://", 1)
+    # Normalisasi skema driver MySQL apa pun ke PyMySQL murni Python
+    for prefix in ("mysql://", "mysql+mysqlconnector://", "mysql+mysqldb://"):
+        if raw_url.startswith(prefix):
+            raw_url = "mysql+pymysql://" + raw_url[len(prefix) :]
+            break
 
     engine_options["pool_recycle"] = 280
     use_ssl_env = os.getenv("DB_USE_SSL", "").strip().lower() in {"1", "true", "yes"}
 
-    # Aktifkan sertifikat TLS otomatis untuk TiDB Cloud Serverless (port 4000) atau jika DB_USE_SSL=true
+    # Aktifkan sertifikat TLS lintas-OS (certifi) otomatis untuk TiDB Cloud Serverless (port 4000)
     if "tidbcloud.com" in raw_url or use_ssl_env:
+        parts = urlsplit(raw_url)
+        if parts.query:
+            ssl_query_keys = {
+                "ssl_ca",
+                "ssl-ca",
+                "ssl_mode",
+                "ssl-mode",
+                "ssl_verify_cert",
+                "ssl_verify_identity",
+            }
+            clean_qs = [
+                (k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k.lower() not in ssl_query_keys
+            ]
+            raw_url = urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(clean_qs), parts.fragment))
+
         ca_path = os.getenv("DB_SSL_CA", certifi.where())
         engine_options["connect_args"] = {
             "ssl": {"ca": ca_path},

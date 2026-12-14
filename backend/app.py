@@ -187,6 +187,8 @@ def create_app(test_config: Optional[Dict[str, Any]] = None) -> Flask:
     app.config.from_object(Config)
     if test_config:
         app.config.update(test_config)
+        if str(app.config.get("SQLALCHEMY_DATABASE_URI", "")).startswith("sqlite:"):
+            app.config["SQLALCHEMY_ENGINE_OPTIONS"] = {"pool_pre_ping": True}
 
     origins_cfg = app.config.get("CORS_ORIGINS", "*")
     origins_val: Any = (

@@ -6,9 +6,9 @@ maupun format template ringkas sesuai nama atribut ERD.
 
 from __future__ import annotations
 
+import math
 import re
-from typing import Dict, List, Optional, Tuple
-import pandas as pd
+from typing import Any, Dict, List, Optional, Tuple
 
 # Urutan kelas target resmi (sesuai ERD & Flowchart Algoritma Naive Bayes)
 CLASS_LABELS: List[str] = [
@@ -112,11 +112,13 @@ def _norm_header(col: str) -> str:
     return re.sub(r"\s+", " ", str(col).strip().lower())
 
 
-def map_dataframe_columns(df: pd.DataFrame, require_target: bool = False) -> Tuple[pd.DataFrame, List[str]]:
+def map_dataframe_columns(df: Any, require_target: bool = False) -> Tuple[Any, List[str]]:
     """
     Memetakan kolom DataFrame Excel ke nama atribut kanonik ERD dan mengecek kelengkapan kolom wajib.
     Mengembalikan (mapped_df, missing_human_readable_columns).
     """
+    import pandas as pd
+
     norm_to_actual: Dict[str, str] = {_norm_header(c): c for c in df.columns}
     selected_map: Dict[str, str] = {}
 
@@ -174,7 +176,7 @@ def map_dataframe_columns(df: pd.DataFrame, require_target: bool = False) -> Tup
 
 
 def clean_optional_text(val: object, max_len: int = 100) -> Optional[str]:
-    if val is None or (isinstance(val, float) and pd.isna(val)):
+    if val is None or (isinstance(val, float) and math.isnan(val)):
         return None
     s = re.sub(r"\s+", " ", str(val)).strip()
     if s.lower() in PLACEHOLDER_STRINGS:
@@ -201,7 +203,7 @@ def extract_email_if_present(nama_raw: object, email_raw: object) -> Optional[st
 
 
 def canonicalize_work_values(val: object) -> Optional[str]:
-    if val is None or (isinstance(val, float) and pd.isna(val)):
+    if val is None or (isinstance(val, float) and math.isnan(val)):
         return None
     raw = str(val).strip().lower()
     if raw in PLACEHOLDER_STRINGS:

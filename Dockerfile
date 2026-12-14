@@ -16,8 +16,9 @@ RUN pip install --no-cache-dir --upgrade pip \
 COPY backend ./backend
 COPY dataset ./dataset
 
-# Pastikan folder instance dapat ditulis jika fallback SQLite dipakai
-RUN mkdir -p /app/backend/instance && chmod -R 777 /app/backend/instance
+# Pastikan folder instance dapat ditulis & latih ulang model agar 100% cocok dengan versi Linux Python di kontainer
+RUN mkdir -p /app/backend/instance && chmod -R 777 /app/backend/instance \
+    && python -m backend.ml.train_kdd_pipeline
 
 EXPOSE 7860
 

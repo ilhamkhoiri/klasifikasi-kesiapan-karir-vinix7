@@ -102,6 +102,7 @@ def build_xlsx_bytes(records: List[KandidatAsesmen], filter_summary: Optional[st
     gold_fill = PatternFill(start_color="FEF3C7", end_color="FEF3C7", fill_type="solid")
     header_font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
     title_font = Font(name="Calibri", size=13, bold=True, color="0F172A")
+    bold_cell_font = Font(name="Calibri", size=10, bold=True)
     thin_side = Side(border_style="thin", color="CBD5E1")
     cell_border = Border(left=thin_side, right=thin_side, top=thin_side, bottom=thin_side)
 
@@ -142,7 +143,7 @@ def build_xlsx_bytes(records: List[KandidatAsesmen], filter_summary: Optional[st
             c.border = cell_border
             if col_idx == 22 and verdict_val in verdict_fills:
                 c.fill = verdict_fills[verdict_val]
-                c.font = Font(name="Calibri", size=10, bold=True)
+                c.font = bold_cell_font
             if col_idx in {23, 24, 25, 26}:
                 c.number_format = "0.00%"
 

@@ -61,6 +61,9 @@ def _build_database_uri_and_options() -> tuple[str, Dict[str, Any]]:
         ca_path = os.getenv("DB_SSL_CA", certifi.where())
         engine_options["connect_args"] = {
             "ssl": {"ca": ca_path},
+            "connect_timeout": 10,
+            "read_timeout": 45,
+            "write_timeout": 45,
         }
 
     return raw_url, engine_options

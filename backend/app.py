@@ -19,7 +19,9 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 from flask import Flask, g, jsonify, request, send_file
 from flask_cors import CORS
-from sqlalchemy import func, or_
+from sqlalchemy import delete, func, insert, or_
+from sqlalchemy.exc import OperationalError, ProgrammingError
+from sqlalchemy.orm import joinedload
 from werkzeug.exceptions import RequestEntityTooLarge
 from werkzeug.utils import secure_filename
 
@@ -87,8 +89,13 @@ def _process_and_persist_excel(
     original_filename: str,
     admin_id: int,
     max_bytes: int,
+    admin_name: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Menjalankan alur terpadu Validasi -> Klasifikasi Hybrid Naive Bayes -> Simpan Transaksional DB."""
+    """
+    Menjalankan alur terpadu Validasi -> Klasifikasi Hybrid Naive Bayes -> Bulk Insert Transaksional DB.
+    Menggunakan multi-row bulk INSERT agar ribuan baris kandidat (misal 2.975 baris Konsultasi Karir.xlsx)
+    tersimpan ke TiDB Cloud / MySQL dalam hitungan milidetik tanpa ribuan round-trip jaringan.
+    """
     # 1. Validasi Format & Ukuran Berkas (Flowchart Sistem Node 1)
     NaiveBayesPredictorService.validate_file_format_and_size(
         filename=original_filename,
@@ -102,80 +109,160 @@ def _process_and_persist_excel(
         filename=original_filename,
     )
 
-    safe_name = secure_filename(original_filename) or "unggahan_kandidat.xlsx"
+    # 3. Prapemrosesan KDD & Klasifikasi Hybrid Naive Bayes di memori
+    classified_items = NaiveBayesPredictorService.classify_batch_dataframe(mapped_df)
+    safe_name = (secure_filename(original_filename) or "unggahan_kandidat.xlsx")[:255]
+    now_utc = datetime.now(timezone.utc)
+    now_iso = now_utc.isoformat()
+
+    is_sqlite = db.engine.dialect.name == "sqlite"
+    kandidat_chunk_size = 50 if is_sqlite else 500
+    hasil_chunk_size = 140 if is_sqlite else 600
 
     try:
-        # 3. Buat entitas batch unggahan
+        # 4. Buat 1 entitas batch unggahan
         batch = UploadBatch(
             id_admin=admin_id,
-            nama_file=safe_name[:255],
-            total_baris=len(mapped_df),
+            nama_file=safe_name,
+            total_baris=len(classified_items),
             status_proses="processing",
+            uploaded_at=now_utc,
         )
         db.session.add(batch)
         db.session.flush()
+        batch_id = int(batch.id_batch)
 
-        # 4. Prapemrosesan KDD & Klasifikasi Hybrid Naive Bayes
-        classified_items = NaiveBayesPredictorService.classify_batch_dataframe(mapped_df)
-
-        kandidat_entities: List[KandidatAsesmen] = []
+        # 5. Multi-row bulk INSERT ke tabel kandidat_asesmen
+        kandidat_rows: List[Dict[str, Any]] = []
         for item in classified_items:
             k_data = item["kandidat"]
-            kandidat_entities.append(
-                KandidatAsesmen(
-                    id_batch=batch.id_batch,
-                    nama_kandidat=k_data["nama_kandidat"],
-                    email_kandidat=k_data["email_kandidat"],
-                    asal_instansi=k_data["asal_instansi"],
-                    jurusan=k_data["jurusan"],
-                    ipk=k_data["ipk"],
-                    skor_m1=k_data["skor_m1"],
-                    skor_m2=k_data["skor_m2"],
-                    skor_m3=k_data["skor_m3"],
-                    skor_m4=k_data["skor_m4"],
-                    skor_m5=k_data["skor_m5"],
-                    skor_m6=k_data["skor_m6"],
-                    skor_m7=k_data["skor_m7"],
-                    skor_m8=k_data["skor_m8"],
-                    skor_m9=k_data["skor_m9"],
-                    work_values=k_data["work_values"],
-                    work_style=k_data["work_style"],
-                    cognitive_style=k_data["cognitive_style"],
-                )
+            kandidat_rows.append(
+                {
+                    "id_batch": batch_id,
+                    "nama_kandidat": k_data["nama_kandidat"],
+                    "email_kandidat": k_data["email_kandidat"],
+                    "asal_instansi": k_data["asal_instansi"],
+                    "jurusan": k_data["jurusan"],
+                    "ipk": k_data["ipk"],
+                    "skor_m1": k_data["skor_m1"],
+                    "skor_m2": k_data["skor_m2"],
+                    "skor_m3": k_data["skor_m3"],
+                    "skor_m4": k_data["skor_m4"],
+                    "skor_m5": k_data["skor_m5"],
+                    "skor_m6": k_data["skor_m6"],
+                    "skor_m7": k_data["skor_m7"],
+                    "skor_m8": k_data["skor_m8"],
+                    "skor_m9": k_data["skor_m9"],
+                    "work_values": k_data["work_values"],
+                    "work_style": k_data["work_style"],
+                    "cognitive_style": k_data["cognitive_style"],
+                }
             )
 
-        db.session.add_all(kandidat_entities)
-        db.session.flush()
+        for start_i in range(0, len(kandidat_rows), kandidat_chunk_size):
+            chunk = kandidat_rows[start_i : start_i + kandidat_chunk_size]
+            db.session.execute(insert(KandidatAsesmen.__table__).values(chunk))
 
+        # Ambil seluruh PK id_asesmen untuk batch ini dalam 1 query terurut
+        inserted_ids = [
+            int(r[0])
+            for r in db.session.query(KandidatAsesmen.id_asesmen)
+            .filter(KandidatAsesmen.id_batch == batch_id)
+            .order_by(KandidatAsesmen.id_asesmen.asc())
+            .all()
+        ]
+
+        # 6. Multi-row bulk INSERT ke tabel hasil_klasifikasi
         verdict_counts: Dict[str, int] = {lbl: 0 for lbl in CLASS_LABELS}
-        hasil_entities: List[HasilKlasifikasi] = []
-        for kandidat_obj, item in zip(kandidat_entities, classified_items):
+        hasil_rows: List[Dict[str, Any]] = []
+        for id_asesmen, item in zip(inserted_ids, classified_items):
             c_data = item["klasifikasi"]
             v_lbl = c_data["verdict_kesiapan"]
             if v_lbl in verdict_counts:
                 verdict_counts[v_lbl] += 1
 
-            hasil_entities.append(
-                HasilKlasifikasi(
-                    id_asesmen=kandidat_obj.id_asesmen,
-                    verdict_kesiapan=v_lbl,
-                    prob_sangat_siap=c_data["prob_sangat_siap"],
-                    prob_siap_industri=c_data["prob_siap_industri"],
-                    prob_hampir_siap=c_data["prob_hampir_siap"],
-                    prob_perlu_persiapan=c_data["prob_perlu_persiapan"],
-                )
+            hasil_rows.append(
+                {
+                    "id_asesmen": id_asesmen,
+                    "verdict_kesiapan": v_lbl,
+                    "prob_sangat_siap": c_data["prob_sangat_siap"],
+                    "prob_siap_industri": c_data["prob_siap_industri"],
+                    "prob_hampir_siap": c_data["prob_hampir_siap"],
+                    "prob_perlu_persiapan": c_data["prob_perlu_persiapan"],
+                    "classified_at": now_utc,
+                }
             )
 
-        db.session.add_all(hasil_entities)
+        for start_i in range(0, len(hasil_rows), hasil_chunk_size):
+            chunk = hasil_rows[start_i : start_i + hasil_chunk_size]
+            db.session.execute(insert(HasilKlasifikasi.__table__).values(chunk))
+
         batch.status_proses = "completed"
         db.session.commit()
 
-        preview_records = [k.to_dict(include_batch=True) for k in kandidat_entities[:100]]
+        # 7. Susun pratinjau langsung di memori (0 query tambahan / bebas N+1 lazy load)
+        preview_limit = min(len(classified_items), 50)
+        preview_records: List[Dict[str, Any]] = []
+        for idx in range(preview_limit):
+            id_asesmen = inserted_ids[idx]
+            k_data = classified_items[idx]["kandidat"]
+            c_data = classified_items[idx]["klasifikasi"]
+            p_ss = float(c_data["prob_sangat_siap"])
+            p_si = float(c_data["prob_siap_industri"])
+            p_hs = float(c_data["prob_hampir_siap"])
+            p_pp = float(c_data["prob_perlu_persiapan"])
+            preview_records.append(
+                {
+                    "id_asesmen": id_asesmen,
+                    "id_batch": batch_id,
+                    "nama_kandidat": k_data["nama_kandidat"],
+                    "email_kandidat": k_data["email_kandidat"],
+                    "asal_instansi": k_data["asal_instansi"],
+                    "jurusan": k_data["jurusan"],
+                    "ipk": k_data["ipk"],
+                    "skor_m1": k_data["skor_m1"],
+                    "skor_m2": k_data["skor_m2"],
+                    "skor_m3": k_data["skor_m3"],
+                    "skor_m4": k_data["skor_m4"],
+                    "skor_m5": k_data["skor_m5"],
+                    "skor_m6": k_data["skor_m6"],
+                    "skor_m7": k_data["skor_m7"],
+                    "skor_m8": k_data["skor_m8"],
+                    "skor_m9": k_data["skor_m9"],
+                    "work_values": k_data["work_values"],
+                    "work_style": k_data["work_style"],
+                    "cognitive_style": k_data["cognitive_style"],
+                    "hasil_klasifikasi": {
+                        "id_hasil": None,
+                        "id_asesmen": id_asesmen,
+                        "verdict_kesiapan": c_data["verdict_kesiapan"],
+                        "prob_sangat_siap": p_ss,
+                        "prob_siap_industri": p_si,
+                        "prob_hampir_siap": p_hs,
+                        "prob_perlu_persiapan": p_pp,
+                        "confidence": round(max(p_ss, p_si, p_hs, p_pp), 4),
+                        "classified_at": now_iso,
+                    },
+                    "nama_file_batch": safe_name,
+                    "uploaded_at": now_iso,
+                }
+            )
+
+        batch_payload = {
+            "id_batch": batch_id,
+            "id_admin": admin_id,
+            "nama_admin": admin_name,
+            "nama_file": safe_name,
+            "total_baris": len(classified_items),
+            "status_proses": "completed",
+            "uploaded_at": now_iso,
+            "verdict_counts": verdict_counts,
+        }
         return {
-            "batch": batch.to_dict(verdict_counts=verdict_counts),
+            "batch": batch_payload,
             "verdict_counts": verdict_counts,
             "results_preview": preview_records,
-            "total_processed": len(kandidat_entities),
+            "total_processed": len(inserted_ids),
         }
     except Exception:
         db.session.rollback()
@@ -205,9 +292,12 @@ def create_app(test_config: Optional[Dict[str, Any]] = None) -> Flask:
     db.init_app(app)
 
     with app.app_context():
-        db.create_all()
-        seed_default_admin()
         NaiveBayesPredictorService.ensure_loaded()
+        # Untuk SQLite lokal / pengujian, inisialisasi skema langsung (2 ms).
+        # Untuk remote TiDB Cloud / MySQL di Serverless, hindari ~10 query DDL/seed pada setiap cold-start.
+        if str(app.config.get("SQLALCHEMY_DATABASE_URI", "")).startswith("sqlite:"):
+            db.create_all()
+            seed_default_admin()
 
     # =========================================================================
     # GLOBAL ERROR HANDLERS (Selaras dengan Flowchart Sistem)
@@ -278,7 +368,16 @@ def create_app(test_config: Optional[Dict[str, Any]] = None) -> Flask:
                 400,
             )
 
-        admin = Admin.query.filter(func.lower(Admin.email) == identifier).first()
+        try:
+            admin = Admin.query.filter(func.lower(Admin.email) == identifier).first()
+            if admin is None and identifier == app.config.get("DEFAULT_ADMIN_EMAIL", "admin@vinix7.id").strip().lower():
+                seed_default_admin()
+                admin = Admin.query.filter(func.lower(Admin.email) == identifier).first()
+        except (OperationalError, ProgrammingError):
+            db.session.rollback()
+            db.create_all()
+            seed_default_admin()
+            admin = Admin.query.filter(func.lower(Admin.email) == identifier).first()
         if admin is None or not verify_password(password, admin.password_hash):
             return (
                 jsonify(
@@ -423,7 +522,8 @@ def create_app(test_config: Optional[Dict[str, Any]] = None) -> Flask:
 
         # 5 Batch Terbaru
         recent_batch_objs = (
-            UploadBatch.query.order_by(UploadBatch.uploaded_at.desc(), UploadBatch.id_batch.desc())
+            UploadBatch.query.options(joinedload(UploadBatch.admin))
+            .order_by(UploadBatch.uploaded_at.desc(), UploadBatch.id_batch.desc())
             .limit(5)
             .all()
         )
@@ -507,6 +607,7 @@ def create_app(test_config: Optional[Dict[str, Any]] = None) -> Flask:
                 original_filename=filename,
                 admin_id=g.current_admin.id_admin,
                 max_bytes=app.config["MAX_CONTENT_LENGTH"],
+                admin_name=g.current_admin.nama_lengkap,
             )
             return (
                 jsonify(
@@ -579,6 +680,7 @@ def create_app(test_config: Optional[Dict[str, Any]] = None) -> Flask:
             original_filename=sample_path.name,
             admin_id=g.current_admin.id_admin,
             max_bytes=app.config["MAX_CONTENT_LENGTH"],
+            admin_name=g.current_admin.nama_lengkap,
         )
         return (
             jsonify(
@@ -600,9 +702,11 @@ def create_app(test_config: Optional[Dict[str, Any]] = None) -> Flask:
     @app.get("/api/batches")
     @jwt_required
     def list_batches():
-        batches = UploadBatch.query.order_by(
-            UploadBatch.uploaded_at.desc(), UploadBatch.id_batch.desc()
-        ).all()
+        batches = (
+            UploadBatch.query.options(joinedload(UploadBatch.admin))
+            .order_by(UploadBatch.uploaded_at.desc(), UploadBatch.id_batch.desc())
+            .all()
+        )
         counts_map = _batch_verdict_counts_map([b.id_batch for b in batches])
         return jsonify(
             {
@@ -614,7 +718,11 @@ def create_app(test_config: Optional[Dict[str, Any]] = None) -> Flask:
     @app.get("/api/batches/<int:id_batch>")
     @jwt_required
     def get_batch_detail(id_batch: int):
-        batch = db.session.get(UploadBatch, id_batch)
+        batch = (
+            UploadBatch.query.options(joinedload(UploadBatch.admin))
+            .filter(UploadBatch.id_batch == id_batch)
+            .first()
+        )
         if batch is None:
             return (
                 jsonify(
@@ -651,6 +759,13 @@ def create_app(test_config: Optional[Dict[str, Any]] = None) -> Flask:
             )
         nama_file = batch.nama_file
         total_baris = batch.total_baris
+        subq_ids = db.session.query(KandidatAsesmen.id_asesmen).filter(KandidatAsesmen.id_batch == id_batch)
+        db.session.execute(
+            delete(HasilKlasifikasi.__table__).where(HasilKlasifikasi.id_asesmen.in_(subq_ids))
+        )
+        db.session.execute(
+            delete(KandidatAsesmen.__table__).where(KandidatAsesmen.id_batch == id_batch)
+        )
         db.session.delete(batch)
         db.session.commit()
         return jsonify(
@@ -682,7 +797,11 @@ def create_app(test_config: Optional[Dict[str, Any]] = None) -> Flask:
             page = total_pages
 
         items = (
-            filtered_q.order_by(KandidatAsesmen.id_asesmen.desc())
+            filtered_q.options(
+                joinedload(KandidatAsesmen.hasil),
+                joinedload(KandidatAsesmen.batch),
+            )
+            .order_by(KandidatAsesmen.id_asesmen.desc())
             .offset((page - 1) * per_page)
             .limit(per_page)
             .all()
@@ -720,7 +839,14 @@ def create_app(test_config: Optional[Dict[str, Any]] = None) -> Flask:
     @app.get("/api/results/<int:id_asesmen>")
     @jwt_required
     def get_candidate_result_detail(id_asesmen: int):
-        kandidat = db.session.get(KandidatAsesmen, id_asesmen)
+        kandidat = (
+            KandidatAsesmen.query.options(
+                joinedload(KandidatAsesmen.hasil),
+                joinedload(KandidatAsesmen.batch),
+            )
+            .filter(KandidatAsesmen.id_asesmen == id_asesmen)
+            .first()
+        )
         if kandidat is None:
             return (
                 jsonify(
@@ -796,7 +922,14 @@ def create_app(test_config: Optional[Dict[str, Any]] = None) -> Flask:
             .join(UploadBatch, UploadBatch.id_batch == KandidatAsesmen.id_batch)
         )
         filtered_q = _apply_result_filters(base_q, batch_id=batch_id, verdict=verdict, search=search)
-        records = filtered_q.order_by(KandidatAsesmen.id_asesmen.asc()).all()
+        records = (
+            filtered_q.options(
+                joinedload(KandidatAsesmen.hasil),
+                joinedload(KandidatAsesmen.batch),
+            )
+            .order_by(KandidatAsesmen.id_asesmen.asc())
+            .all()
+        )
 
         summary_parts = []
         if batch_id is not None:
